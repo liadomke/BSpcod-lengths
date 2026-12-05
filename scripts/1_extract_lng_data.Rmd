@@ -90,6 +90,7 @@ table(pcod$length < 100, pcod$length_type) # there are very few pcods that are
 
 table(pcod$length_type, pcod$sample_year)
 
+table(is.na(pcod$length))
 # Question, what is a reasonable length cutoff?
 ```
 
@@ -199,22 +200,22 @@ SL(mm) = 0.06258 + 0.92843*TL(mm)
 Here we want to convert the TL to SL for all fish < 100 mm
 ```{r}
 pcod_sl_sub <- pcod %>%
-  filter(length < 150 & length_type == "TL") %>%
+  filter(length < 200 & length_type == "TL") %>%
   mutate(length = 0.06258 + 0.92843*length,
          length_type = "SL")
 
-table(pcod$length < 150, pcod$length_type)
+table(pcod$length < 200, pcod$length_type)
 table(pcod_sl_sub$length_type)
 
 pcod %>%
-  filter(length < 150 & length_type == "TL") %>%
+  filter(length < 200 & length_type == "TL") %>%
   mutate(length_adj = 0.06258 + 0.92843*length) %>%
   ggplot() +
   geom_density_ridges(aes(x = length, y = as.factor(sample_year), group = sample_year), fill = "green", alpha = 0.8) +
   geom_density_ridges(aes(x = length_adj, y = as.factor(sample_year), group = sample_year), fill = "blue", alpha = 0.8)
 
 pcod_sl <- pcod %>%
-  filter(!(length < 150 & length_type == "TL"))
+  filter(!(length < 200 & length_type == "TL"))
 
 nrow(pcod_sl); nrow(pcod_sl_sub); nrow(pcod)
 nrow(pcod_sl) + nrow(pcod_sl_sub)
@@ -222,7 +223,7 @@ nrow(pcod_sl) + nrow(pcod_sl_sub)
 pcod_sl_full <- rbind(pcod_sl_sub, pcod_sl) 
 
 pcod_sl_full %>%
-  filter(length < 150) %>%
+  filter(length < 200) %>%
   ggplot() +
   geom_density_ridges(aes(x = length, y = as.factor(sample_year), group = sample_year, fill = as.factor(sample_year))) +
   facet_grid(cols = vars(region))
@@ -232,7 +233,7 @@ pcod_sl_full %>%
 Density graph of size frequencies w/ mean length in a dashed line - grouped across years
 ```{r}
 pcod_means <- pcod_sl_full %>%
-  filter(length < 150 & length_type == "SL") %>% # this takes the full pcod dataset (nrow 12453) and reduces it to 12346
+  filter(length < 200 & length_type == "SL") %>% # this takes the full pcod dataset (nrow 13353) and reduces it to 13256
   group_by(sample_year, region) %>%
   dplyr::summarize(mean_lng = mean(length), 
                    median_lng = median(length),
@@ -241,7 +242,7 @@ pcod_means <- pcod_sl_full %>%
   complete(sample_year = 2003:2025, region = c("NBS", "SEBS"))
 
 pcod_sl_full %>%
-  filter(length < 150 & length_type == "SL",
+  filter(length < 200 & length_type == "SL",
          sample_year > 2005) %>%
   ggplot() +
   geom_density(aes(x = length, group = as.factor(sample_year), fill = as.factor(sample_year)), alpha = 0.5) +
@@ -454,18 +455,19 @@ table(pcod$length_type) # we know we have TL that should be SL
 pcod.tl <- filter(pcod, length_type == "TL")
 table(pcod.tl$sample_year, pcod.tl$lhs_code)
 # how many pcod greater than the 100 mm equation cut off that we think need to be changed
-filter(pcod, length_type == "TL" & length > 100 & length < 140) %>%
-  nrow(.) # approx 924 instances that will need to be adjusted and perhaps won't be correct, but we don't have a better 
-# equation to base it off of. However actual number is likely different because the 140 mm cut off is based on SL
+filter(pcod, length_type == "TL" & length > 100 & length < 151) %>%
+  nrow(.) # approx 933 instances that will need to be adjusted and perhaps won't be correct, but we don't have a better 
+# equation to base it off of.
 total_lng_cutoff <- 0.26250 + 1.0769*140 # this is the total length cutoff, 151.028
 
 pcod_corrected <- pcod %>%
-  mutate(corrected_lng = ifelse(length_type == "TL" & length < total_lng_cutoff,
+  mutate(corrected_lng = ifelse(length_type == "TL" & length <= total_lng_cutoff,
                          0.06258 + 0.92843*length,
                          ifelse(length_type == "TL" & length > total_lng_cutoff, NA,
                                 ifelse(length_type == "SL" & length < 140, length, NA)))) 
 
 pcod_corrected
+nrow(pcod_corrected) # same length as before but now we have NAs where the lengths are not what we think are age0
 
 # 2. there are pcod classified as A1+ that are within the 140 mm range
 # quick test to see if there are any pcod less than 140 that migth need to be 
@@ -473,6 +475,12 @@ pcod_corrected
 test_a0_pcod_lng <- filter(pcod, length < 140 & lhs_code == "A1+")
 table(test_a0_pcod_lng$lhs_code) # all pcod that were less than 140 w/ lhs A1+ were fixed
 filter(pcod, length > 140 & lhs_code == "A0") # at least theres no big pcod classified as A0
+
+# how many records are still in there that were bigger than the cutoff
+table(is.na(pcod_corrected$corrected_lng)) # about 107, filter those out
+
+pcod_corrected <- filter(pcod_corrected, !is.na(corrected_lng))
+nrow(pcod_corrected) # looks good
 ```
 
 # Output data

@@ -17,7 +17,8 @@ library(concaveman)
 library(here)
 library(maps)
 library(marmap)
-library(visreg)
+library(ggplotify)
+library(patchwork)
 ```
 
 
@@ -183,6 +184,7 @@ mesh <- make_mesh(pcod_lngs_utm,
 
 ## fit model 
 ```{r}
+# to be fair this model is kinda suss
 fit <- sdmTMB(data = pcod_lngs_utm,
               # removes the intercept (0)
               # added a spline to allow non linear variability of length with doy
@@ -200,6 +202,7 @@ fit <- sdmTMB(data = pcod_lngs_utm,
               anisotropy = TRUE
               )
 
+# looking at the cv below the lognormal model seems best
 fit.log <- sdmTMB(data = pcod_lngs_utm,
               # removes the intercept (0)
               # added a spline to allow non linear variability of length with doy
@@ -214,6 +217,9 @@ fit.log <- sdmTMB(data = pcod_lngs_utm,
               # we want this but if it doesn't fit we can try removing
               anisotropy = TRUE
               )
+
+# if we run a gaussian with a log link is that hte same as running a logNormal model? 
+AIC(fit); AIC(fit.log) # but they don't show up as identical? 
 
 fit.log2 <- sdmTMB(data = pcod_lngs_utm,
               # removes the intercept (0)
@@ -232,6 +238,22 @@ fit.log2 <- sdmTMB(data = pcod_lngs_utm,
 ```
 
 ### model evaluation
+#### graident check
+```{r}
+check_gradient <- function(model) {
+  if(any(model$gradients > 0.0005)){
+    print(paste("model has too large of a gradient:", names(model)))
+  } else {
+    print("model passes gradient check")
+  }
+}
+
+check_gradient(fit)
+check_gradient(fit.log)
+check_gradient(fit.log2)
+```
+
+#### residuals
 ```{r}
 sanity(fit)
 sanity(fit.log)
@@ -323,79 +345,99 @@ dont run this unless you really want to - its takes forever and sometimes doesn'
 #fold_id <- sample(rep(1:5, length.out = nrow(pcod_lngs_utm)))
 
 # i dont love how the cv perfoms with the different folds & cross validation
-# open the parallel processing 
-TMB::openmp(n = 1)
 # set up paralell processing
-future::plan(future::multisession, workers = 4)
+future::plan(future::multisession)
 
-fit.cv <- sdmTMB_cv(data = pcod_lngs_utm,
-              corrected_lng ~ 0 + s(scale_doy2),
+gaus.cv <- sdmTMB_cv(data = pcod_lngs_utm,
+              corrected_lng ~ 0 + s(scale_doy2) + as.factor(sample_year),
+              mesh = mesh,
+              time = "sample_year",
+              family = gaussian(),
+              spatial = "on",
+              spatiotemporal = "IID",
+              anisotropy = TRUE,
+              k_folds = 6
+              )
+
+gausL.cv <- sdmTMB_cv(data = pcod_lngs_utm,
+              corrected_lng ~ 0 + s(scale_doy2) + as.factor(sample_year),
               mesh = mesh,
               time = "sample_year",
               family = gaussian(link = "log"),
               spatial = "on",
               spatiotemporal = "IID",
               anisotropy = TRUE,
-              fold_ids = fold_id
+              k_folds = 6
               )
 
-fit.log.cv <- sdmTMB_cv(data = pcod_lngs_utm,
-              corrected_lng ~ 0 + s(scale_doy2),
+logN.cv <- sdmTMB_cv(data = pcod_lngs_utm,
+              corrected_lng ~ 0 + s(scale_doy2) + as.factor(sample_year),
               mesh = mesh,
               time = "sample_year",
               family = lognormal(link = "log"),
               spatial = "on",
               spatiotemporal = "IID",
               anisotropy = TRUE,
-              fold_ids = fold_id
+              k_folds = 6
               )
 
-fit.log2.cv <- sdmTMB_cv(data = pcod_lngs_utm,
-              corrected_lng ~ 0 + s(scale_doy2),
+logN.cv2 <- sdmTMB_cv(data = pcod_lngs_utm,
+              corrected_lng ~ 0 + s(scale_doy2) + as.factor(sample_year),
               mesh = mesh,
               time = "sample_year",
               family = lognormal(link = "log"),
               spatial = "off",
               spatiotemporal = "IID",
               anisotropy = TRUE,
-              fold_ids = fold_id
+              k_folds = 6
               )
 ```
 
 ```{r}
 #1. compare the nge log likelihood - closer to 0 is better
-fit.cv$sum_loglik
-fit.log.cv$sum_loglik 
-fit.log2.cv$sum_loglik
+# gaus.cv$sum_loglik
+gausL.cv$sum_loglik 
+logN.cv$sum_loglik # closest to zero
+logN.cv2$sum_loglik
 
 #2. look at mean log likelihoods
-mean_loglike_fit <- fit.cv$sum_loglik / nrow(fit.cv$data) 
-mean_loglike_fit.log <- fit.log.cv$sum_loglik / nrow(fit.log.cv$data)
-mean_loglike_fit.log2 <- fit.log2.cv$sum_loglik / nrow(fit.log2.cv$data)
-#3. look at RMSE across entire dataset
-sqrt(mean((fit.cv$data$total_catch_number - fit.cv$data$cv_predicted)^2)) 
-sqrt(mean((fit.log.cv$data$total_catch_number - fit.log.cv$data$cv_predicted)^2)) 
-sqrt(mean((fit.log2.cv$data$total_catch_number - fit.log2.cv$data$cv_predicted)^2)) 
-#4. RMSE by folds
-rmse_fit <- dplyr::group_by(fit.cv$data, cv_fold) |> 
-  dplyr::summarize(
-    mae = mean(abs(corrected_lng - cv_predicted)),
-    rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
-rmse_fit.log <- dplyr::group_by(fit.log.cv$data, cv_fold) |> 
-  dplyr::summarize(
-    mae = mean(abs(corrected_lng - cv_predicted)),
-    rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
-rmse_fit.log2 <- dplyr::group_by(fit.log2.cv$data, cv_fold) |> 
-  dplyr::summarize(
-    mae = mean(abs(corrected_lng - cv_predicted)),
-    rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
-# hmm look the same
-ggplot() +
-  geom_line(aes(x = cv_fold, rmse), data = rmse_fit, col = "red") +
-  geom_line(aes(x = cv_fold, rmse), data = rmse_fit.log, col = "blue") +
-  geom_line(aes(x = cv_fold, rmse), data = rmse_fit.log2, col = "green")
-```
+# mean_loglike_gaus <- gaus.cv$sum_loglik / nrow(gaus.cv$data) 
+mean_loglike_gausL <- gausL.cv$sum_loglik / nrow(gausL.cv$data) 
+mean_loglike_logN <- logN.cv$sum_loglik / nrow(logN.cv$data) # LogN is the closest
+mean_loglike_logN2 <- logN.cv2$sum_loglik / nrow(logN.cv2$data)
 
+#3. look at RMSE across entire dataset
+# sqrt(mean((gaus.cv$data$corrected_lng - gaus.cv$data$cv_predicted)^2)) 
+sqrt(mean((gausL.cv$data$corrected_lng - gausL.cv$data$cv_predicted)^2)) 
+sqrt(mean((logN.cv$data$corrected_lng - logN.cv$data$cv_predicted)^2)) # lowest rmse split between gaus & logN
+sqrt(mean((logN.cv2$data$corrected_lng - logN.cv2$data$cv_predicted)^2))
+
+#4. RMSE by folds
+# rmse_gaus <- dplyr::group_by(gaus.cv$data, cv_fold) |> 
+#   dplyr::summarize(
+#     mae = mean(abs(corrected_lng - cv_predicted)),
+#     rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
+rmse_gausL <- dplyr::group_by(gausL.cv$data, cv_fold) |> 
+  dplyr::summarize(
+    mae = mean(abs(corrected_lng - cv_predicted)),
+    rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
+rmse_logN <- dplyr::group_by(logN.cv$data, cv_fold) |> 
+  dplyr::summarize(
+    mae = mean(abs(corrected_lng - cv_predicted)),
+    rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
+rmse_logN2 <- dplyr::group_by(logN.cv2$data, cv_fold) |> 
+  dplyr::summarize(
+    mae = mean(abs(corrected_lng - cv_predicted)),
+    rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
+# occasional folds with super high rmse, gaus has the loweest, but one model didn't converge
+# logN2 & gausL have sharp peaks -- logN has a peak but not as high and all models converged
+ggplot() +
+  # geom_line(aes(x = cv_fold, rmse), data = rmse_gaus, col = "red") +
+  geom_line(aes(x = cv_fold, rmse), data = rmse_gausL, col = "blue") +
+  geom_line(aes(x = cv_fold, rmse), data = rmse_logN, col = "green") + 
+  geom_line(aes(x = cv_fold, rmse), data = rmse_logN2, col = "orange") 
+```
+For now let's go with the logN model, "fit.log"
 
 ## create prediction grid
 ```{r}
@@ -592,8 +634,11 @@ plot(eff)
 # ggsave(filename = "figures/pred_lng_ts-se_061726.png", plot = pred.length,
 #        width = 12, height = 10)
 ```
+# Temperature models
 
 What would a temperature model look like? 
+
+## temp data
 ```{r}
 # this is the annual mean sst for june, july, august with the sd and Z scored values
 sst <- read.csv(here("data", "summerSST_BeringSea.csv")) %>%
@@ -601,24 +646,68 @@ sst <- read.csv(here("data", "summerSST_BeringSea.csv")) %>%
          YearVar > 2002) %>%  # only 2003 to recent 
   mutate(YearVar = as.factor(YearVar)) %>%
   dplyr::select(-X)
+
+# alternative temperature index from the EBS bottom trawl (so not the same spatial extent of the survey data here)
+# averaged across survey timeframe 
+library(coldpool)
+cpi <- cold_pool_index %>%
+  rename_with(tolower) %>%
+  filter(year > 2002) %>%
+  mutate(year = as.factor(year))
+
+## I pulled the MOMS6 data using code from mallarie - first nc_load_and_format_tob.qmd script
+## and then reformatting the data and aligning it with the stations where lengths were taken
+lngs_env <- read.csv("data/pcod_corrected_lngs_wMOM6.csv") %>%
+  dplyr::select(c(sample_year, haul_date, eq_latitude, eq_longitude, region,
+                  corrected_lng, mean_bottom_temp, mean_surface_temp)) %>%
+  mutate(sample_year = as.factor(sample_year)) %>%
+  filter(corrected_lng < 154) %>%
+  # remove the instances in 2007 that are in norton sound because we have no idea if they were pcod or arctic cod
+  filter(!(sample_year == 2007 & eq_latitude > 61.6)) %>%
+  dplyr::rename(mean_mom6_surface_temp = mean_surface_temp,
+                mean_mom6_bottom_temp = mean_bottom_temp)
 ```
 
-# Temperature models
+
 
 We want to understand if there's a relationship with temperature after accounting for spatial variability in lengths (i think).
-This is sst that Mariela provided - I believe its surface temperature (aka no depth integrated) so likley represents the average tmep for the surface. 
+This is sst that Mariela provided - I believe its surface temperature (aka no depth integrated) so likely represents the average tmep for the surface. 
 
 ## fit model
 uses same mesh (cause same data)
 ```{r}
-pcod_temp <- pcod_lngs_utm %>%
-  left_join(sst, by = c("sample_year" = "YearVar")) %>%
-  #clean up old columns
-  dplyr::select(-c(resid:region.y))
+# lets order the coloumns to make sure the cbind works correctly
+lngs_env <- arrange(lngs_env, sample_year, eq_latitude, eq_longitude, corrected_lng) %>%
+  mutate(unique_id = 1:nrow(.))
 
-fit.temp <- sdmTMB(data = pcod_temp,
+pcod_temp <- pcod_lngs_utm %>%
+  filter(!is.na(corrected_lng),
+         sample_year != 2026) %>%
+  arrange(., sample_year, eq_latitude, eq_longitude, corrected_lng) %>%
+  mutate(unique_id = 1:nrow(.)) %>%
+  left_join(sst, by = c("sample_year" = "YearVar")) %>%
+  left_join(cpi, by = c("sample_year" = "year")) %>%
+  left_join(lngs_env, by = c("unique_id", "sample_year", "eq_latitude", "eq_longitude",
+                             "corrected_lng")) %>%
+  #clean up old columns
+  #dplyr::select(-c(resid:region.y)) %>%
+  # we KNOW that we want to fit this model to include 2026, but right now we don't 
+  # have all the temperature data from theBering Sea data set to include it
+  # with this model fit. If we have NAs then it causes problems when check residuals etc
+  # so for now we'll subset the data to just years less than 2026
+  dplyr::select(c(sample_year:Y, summerSST_Z, area_lte2_km2:area_lteminus1_km2, mean_surface_temperature,
+                  mean_bt_lt100m, mean_mom6_bottom_temp, mean_mom6_surface_temp))
+
+# lets scale the temperature as well. 
+pcod_temp$scale_temp <- scale(pcod_temp$mean_surface_temperature, center = TRUE, scale = TRUE)
+pcod_temp$scale_moms_surf <- scale(pcod_temp$mean_mom6_surface_temp, center = TRUE, scale = TRUE)
+
+# make mesh
+temp_mesh <- make_mesh(pcod_temp, xy_cols = c("X", "Y"), n_knots = 100)
+
+fit.temp <- sdmTMB(data = pcod_temp, # single annual value satellite temp dataa
                    corrected_lng ~ s(scale_doy2) + summerSST_Z,
-                    mesh = mesh,
+                    mesh = temp_mesh,
                     time = "sample_year",
                     family = lognormal(link = "log"),
                     spatial = "on",
@@ -626,9 +715,46 @@ fit.temp <- sdmTMB(data = pcod_temp,
                     anisotropy = TRUE
                    )
 
+
+fit.temp2 <- sdmTMB(data = pcod_temp, # single annual value bts temp data
+                   corrected_lng ~ s(scale_doy2) + scale_temp,
+                    mesh = temp_mesh,
+                    time = "sample_year",
+                    family = lognormal(link = "log"),
+                    spatial = "on",
+                    spatiotemporal = "IID",
+                    anisotropy = TRUE
+                   )
+
+# this has a temperature pulled from CEFI MOM6 that has spatially resolved temperature data
+# across the bering sea. 
+fit.temp.mom6 <- sdmTMB(data = pcod_temp, # spatially resolved data
+                   corrected_lng ~ s(scale_doy2) + scale_moms_surf,
+                    mesh = temp_mesh,
+                    time = "sample_year",
+                    family = lognormal(link = "log"),
+                    spatial = "on",
+                    spatiotemporal = "IID",
+                    anisotropy = TRUE
+                   )
+
+
+sanity(fit.temp)
+sanity(fit.temp2)
+sanity(fit.temp.mom6)
+AIC(fit.temp); AIC(fit.temp2); AIC(fit.temp.mom6) # reduced AIC is with the summerSST_Z model
+# super similar model AIC techinically the satelite tmep fits the best
 ```
 
 ## model evaluation
+
+### gradient check
+```{r}
+check_gradient(fit.temp)
+check_gradient(fit.temp2)
+check_gradient(fit.temp.mom6)
+```
+
 ```{r}
 ## use simulated residuals
 # can also look at the simulated residuals
@@ -643,10 +769,10 @@ plot_annotation(title = paste("Length red temp DHARMa Diagnostics"))
 # ggsave(plot = dharma_plots3, filename = here("figures", "pcod_red_lng_temp_diagnostics.png"))
 
 # spatial residuals
-pcod_lngs_utm$scl_temp_resid <- temp.resids$scaledResiduals
+pcod_temp$scl_temp_resid <- temp.resids$scaledResiduals
 
 # spatial residual plots
-spatials3 <- ggplot(pcod_lngs_utm) +
+spatials3 <- ggplot(pcod_temp) +
   geom_point(aes(X,Y, col = scl_temp_resid)) +
   labs(title = paste("Pcod red lng temp Spatial residuals")) +
   scale_colour_gradient2(low = "blue", mid = "white", high = "red", midpoint = 0.5) +
@@ -658,13 +784,87 @@ spatials3 <- ggplot(pcod_lngs_utm) +
 
 ```
 
+### cv temp models
+```{r}
+future::plan(future::multisession)
+
+temp_cv <- sdmTMB_cv(data = pcod_temp,
+                   corrected_lng ~ s(scale_doy2) + summerSST_Z,
+                    mesh = temp_mesh,
+                    time = "sample_year",
+                    family = lognormal(link = "log"),
+                    spatial = "on",
+                    spatiotemporal = "IID",
+                    anisotropy = TRUE,
+                   k_folds = 6
+                   )
+
+
+temp_cv2 <- sdmTMB_cv(data = pcod_temp,
+                   corrected_lng ~ s(scale_doy2) + scale_moms_surf,
+                    mesh = temp_mesh,
+                    time = "sample_year",
+                    family = lognormal(link = "log"),
+                    spatial = "on",
+                    spatiotemporal = "IID",
+                    anisotropy = TRUE,
+                   k_folds = 6
+                   )
+
+temp_cv3 <- sdmTMB_cv(data = pcod_temp,
+                   corrected_lng ~ s(scale_doy2) + s(summerSST_Z),
+                    mesh = temp_mesh,
+                    time = "sample_year",
+                    family = lognormal(link = "log"),
+                    spatial = "on",
+                    spatiotemporal = "IID",
+                    anisotropy = TRUE,
+                   k_folds = 6
+                   )
+
+
+temp_cv$sum_loglik # lower
+temp_cv2$sum_loglik
+temp_cv3$sum_loglik # only one with all 6 models converged
+
+
+mean_loglike_temp <- temp_cv$sum_loglik / nrow(temp_cv$data) # lower
+mean_loglike_temp2 <- temp_cv2$sum_loglik / nrow(temp_cv2$data) 
+mean_loglike_temp3 <- temp_cv3$sum_loglik / nrow(temp_cv3$data) 
+
+sqrt(mean((temp_cv$data$corrected_lng - temp_cv$data$cv_predicted)^2)) # lower
+sqrt(mean((temp_cv2$data$corrected_lng - temp_cv2$data$cv_predicted)^2))
+sqrt(mean((temp_cv3$data$corrected_lng - temp_cv3$data$cv_predicted)^2))
+
+rmse_temp <- dplyr::group_by(temp_cv$data, cv_fold) |> 
+  dplyr::summarize(
+    mae = mean(abs(corrected_lng - cv_predicted)),
+    rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
+rmse_temp2 <- dplyr::group_by(temp_cv2$data, cv_fold) |> 
+  dplyr::summarize(
+    mae = mean(abs(corrected_lng - cv_predicted)),
+    rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
+rmse_temp3 <- dplyr::group_by(temp_cv3$data, cv_fold) |> 
+  dplyr::summarize(
+    mae = mean(abs(corrected_lng - cv_predicted)),
+    rmse = sqrt(mean((corrected_lng - cv_predicted)^2)))
+
+# looks like the rmse is pretty similar across the two temperature models
+# however the temp1 avg across months summersstz is slightly lower mroe consistently
+ggplot() +
+  geom_line(aes(x = cv_fold, rmse), data = rmse_temp, col = "blue") +
+  geom_line(aes(x = cv_fold, rmse), data = rmse_temp2, col = "green") +
+  geom_line(aes(x = cv_fold, rmse), data = rmse_temp3, col = "orange")
+```
+
+
 ## prediction grid
 temp prediction grid
 ```{r}
 # basically 
 ## replicate df across years and include any other variables we inlcude in our fit of the model
 ## i.e., depth tmeperature etc
-scaled_median <- unique(pcod_lngs_utm$scaled_median)
+scaled_median <- unique(pcod_temp$scaled_median)
 mean_tempZ <- mean(pcod_temp$summerSST_Z, na.rm = T)
 mean_temp <- mean(pcod_temp$summerSST_annualMean, na.rm = T) # mean temp is ~7C
 
@@ -677,21 +877,31 @@ bs.grid.temp <- replicate_df(bs.grid.doy, "summerSST_Z", pcod_temp$summerSST_Z)
 ## predict
 ```{r}
 summerSST_Z <- pcod_temp$summerSST_Z
-vr.temp <- visreg(fit.temp, xvar = "summerSST_Z", 
-             cond=list(scale_doy2 = scaled_median), # this means 238 just in the scaled form
-             plot = FALSE, 
-             scale = "response")
+# vr.temp <- visreg(fit.temp, xvar = "summerSST_Z", 
+#              cond=list(scale_doy2 = scaled_median), # this means 238 just in the scaled form
+#              plot = FALSE, 
+#              scale = "response")
+# 
+# vr<- predict(fit.temp, newdata = data.frame(summerSST_Z = seq(min(pcod_temp$summerSST_Z, na.rm = TRUE),
+#                                                         max(pcod_temp$summerSST_Z, na.rm = TRUE), 
+#                                                         length.out = 100),
+#                                       scale_doy2 = scaled_median),
+#        )
+# 
+# vr<-visreg(fit.temp, xvar = "summerSST_Z",
+#            cond=list(scale_doy2=scaled_median),
+#            plot=FALSE,scale="response")
+# 
+# visreg(fit.temp)
 
-vr<- predict(fit.temp, newdata = data.frame(summerSST_Z = seq(min(pcod_temp$summerSST_Z, na.rm = TRUE),
-                                                        max(pcod_temp$summerSST_Z, na.rm = TRUE), 
-                                                        length.out = 100),
-                                      scale_doy2 = scaled_median),
-       )
+library(ggeffects)
 
-vr<-visreg(fit.temp, xvar = "summerSST_Z",
-           cond=list(scale_doy2=scaled_median),
-           plot=FALSE,scale="response")
+eff <- ggpredict(fit.temp, "summerSST_Z [all]",
+                 condition = c(scale_doy2 = scaled_median),
+                 sample_year = 2022)
 
-visreg(fit.temp)
+plot(eff, show_data = TRUE)
+
+summary(fit.temp)
 ```
 
