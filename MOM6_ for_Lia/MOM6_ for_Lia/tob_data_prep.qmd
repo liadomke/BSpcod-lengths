@@ -1,0 +1,357 @@
+---
+title: "MOMS_temp_data_prep"
+format: html
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r}
+rm(list=ls(all=TRUE))
+
+library(dplyr)
+library(sf)
+library(terra)
+library(ggplot2)
+library(tmap)
+library(lubridate)
+library(tidyterra)
+library(gstat)
+library(EMAdownload)
+
+```
+
+```{r}
+tob <- readRDS("C:/Users/lia.domke/Desktop/Work/AFSC/R projects/BSpcod-lengths/tob_MOM6_1993_2025_AK.rds") 
+tos <- readRDS("C:/Users/lia.domke/Desktop/Work/AFSC/R projects/BSpcod-lengths/tos_MOM6_1993_2025_AK.rds") %>%
+  rename(surface_temp = bottom_temp)
+```
+
+
+```{r}
+# standardize first
+tob$lon <- ifelse(tob$lon > 180, tob$lon -360, tob$lon)
+tos$lon <- ifelse(tos$lon > 180, tos$lon - 360, tos$lon)
+
+
+tob_summer <- tob %>%
+    filter(month == "06"| month == "07"| month == "08" )%>%
+    filter(lon >= -180 & lon <= -130,
+           lat >= 50 & lat <= 70,
+           year > 2002) %>%
+  # average the summer tob to a single number for location
+  group_by(year, lon, lat) %>%
+  dplyr::summarise(mean_bottom_temp = mean(bottom_temp, na.rm = T),
+                   sd_bottom_temp = sd(bottom_temp, na.rm = T), .groups = "drop") %>%
+  mutate(year = as.integer(year))
+
+tob_spring <- tob %>%
+    filter(month == "03"| month == "04"| month == "05" )%>%
+    filter(lon >= -180 & lon <= -130,
+           lat >= 50 & lat <= 70,
+           year > 2002) %>%
+  # average the summer tob to a single number for location
+  group_by(year, lon, lat) %>%
+  dplyr::summarise(mean_bottom_temp = mean(bottom_temp, na.rm = T),
+                   sd_bottom_temp = sd(bottom_temp, na.rm = T), .groups = "drop") %>%
+  mutate(year = as.integer(year))
+
+tob_springsummer <- tob %>%
+    filter(month == "03"| month == "04"| month == "05" | 
+             month == "06" | month == "07" | month == "08")%>%
+    filter(lon >= -180 & lon <= -130,
+           lat >= 50 & lat <= 70,
+           year > 2002) %>%
+  # average the summer tob to a single number for location
+  group_by(year, lon, lat) %>%
+  dplyr::summarise(mean_bottom_temp = mean(bottom_temp, na.rm = T),
+                   sd_bottom_temp = sd(bottom_temp, na.rm = T), .groups = "drop") %>%
+  mutate(year = as.integer(year))
+
+tos_summer <- tos %>%
+    filter(month == "06"| month == "07"| month == "08" )%>%
+    filter(lon >= -180 & lon <= -130,
+           lat >= 50 & lat <= 70,
+           year > 2002) %>%
+    group_by(year, lon, lat) %>%
+  dplyr::summarise(mean_surf_temp = mean(surface_temp, na.rm = T),
+                   sd_surf_temp = sd(surface_temp, na.rm = T), .groups = "drop") %>%
+  mutate(year = as.integer(year))
+
+tos_spring <- tos %>%
+    filter(month == "03"| month == "04"| month == "05" )%>%
+    filter(lon >= -180 & lon <= -130,
+           lat >= 50 & lat <= 70,
+           year > 2002) %>%
+  # average the summer tob to a single number for location
+  group_by(year, lon, lat) %>%
+  dplyr::summarise(mean_surf_temp = mean(surface_temp, na.rm = T),
+                   sd_surf_temp = sd(surface_temp, na.rm = T), .groups = "drop") %>%
+  mutate(year = as.integer(year))
+
+tos_springsummer <- tos %>%
+    filter(month == "03"| month == "04"| month == "05" | 
+             month == "06" | month == "07" | month == "08")%>%
+    filter(lon >= -180 & lon <= -130,
+           lat >= 50 & lat <= 70,
+           year > 2002) %>%
+  # average the summer tob to a single number for location
+  group_by(year, lon, lat) %>%
+  dplyr::summarise(mean_surf_temp = mean(surface_temp, na.rm = T),
+                   sd_surf_temp = sd(surface_temp, na.rm = T), .groups = "drop") %>%
+  mutate(year = as.integer(year))
+  
+
+rm(tob); rm(tos)
+
+
+# quickly look at bottom temp
+tob_summer_sf <- tob_summer %>%
+  st_as_sf(coords = c("lon", "lat"), crs = 4326) %>%
+  st_transform(crs = 32603)
+tob_spring_sf <- tob_spring %>%
+  st_as_sf(coords = c("lon", "lat"), crs = 4326) %>%
+  st_transform(crs = 32603)
+tob_springsummer_sf <- tob_springsummer %>%
+  st_as_sf(coords = c("lon", "lat"), crs = 4326) %>%
+  st_transform(crs = 32603)
+
+tos_summer_sf <- st_as_sf(tos_summer, coords = c("lon", "lat"), crs = 4326) %>%
+  st_transform(crs = 32603)
+tos_spring_sf <- tos_spring %>%
+  st_as_sf(coords = c("lon", "lat"), crs = 4326) %>%
+  st_transform(crs = 32603)
+tos_springsummer_sf <- tos_springsummer %>%
+  st_as_sf(coords = c("lon", "lat"), crs = 4326) %>%
+  st_transform(crs = 32603)
+
+# extract coords
+coords_utm_tob <- st_coordinates(tob_summer_sf) 
+coords_utm_tob2 <- st_coordinates(tob_spring_sf) 
+coords_utm_tob3 <- st_coordinates(tob_springsummer_sf) 
+coords_utm_tos <- st_coordinates(tos_summer_sf) 
+coords_utm_tos2 <- st_coordinates(tos_spring_sf) 
+coords_utm_tos3 <- st_coordinates(tos_springsummer_sf) 
+
+# convert to m
+tob_summer <- cbind(tob_summer, coords_utm_tob) %>%
+  mutate(X_km = X / 1000,
+         Y_km = Y/ 1000)
+
+tob_spring <- cbind(tob_spring, coords_utm_tob2) %>%
+  mutate(X_km = X / 1000,
+         Y_km = Y/ 1000)
+
+tob_springsummer <- cbind(tob_springsummer, coords_utm_tob3) %>%
+  mutate(X_km = X / 1000,
+         Y_km = Y/ 1000)
+
+
+tos_summer <- cbind(tos_summer, coords_utm_tos) %>%
+  mutate(X_km = X / 1000,
+         Y_km = Y/ 1000)
+
+tos_spring <- cbind(tos_spring, coords_utm_tos2) %>%
+  mutate(X_km = X / 1000,
+         Y_km = Y/ 1000)
+
+tos_springsummer <- cbind(tos_springsummer, coords_utm_tos3) %>%
+  mutate(X_km = X / 1000,
+         Y_km = Y/ 1000)
+```
+
+trying to match the lng points with mom6
+also want to do this with the catch data station location (which will be all rather than just positive occurence like w/ lng)
+```{r}
+### LENGTH DATA, POSITIVE OCCURANCE 
+lngs.df <- read.csv("data/pcod_length_corrected_2026-11-13.csv") %>%
+  #filter(length < 154) %>% 
+  dplyr::select(c(sample_year, haul_date, eq_latitude, eq_longitude, region, corrected_lng)) %>%
+  filter(!is.na(eq_longitude), !is.na(eq_latitude))
+
+### CATCH DATA, ALL RELEVANT STATIONS
+this.year <- year(Sys.Date())
+pcod_catch_a0 <- join_event_catch(start_year = 2003, end_year = this.year, survey_region = c("NBS", "SEBS"), tsn = 164711,
+                trawl_method = "S", gear = "CAN", catch0 = TRUE) %>%
+  # remove the norton sound stations in 2007 because we don't have any confidence in those data
+  # likely those are primarily another cod and not pacific code. So remove and pretent no sampling took place there
+  filter(!(sample_year == 2007 & eq_latitude > 61.6)) %>%
+  filter(lhs_code == "A0",
+         total_catch_weight != -999,
+         !(is.na(effort))) %>%
+  mutate(log_effort = log(effort),
+         doy = yday(haul_date),
+         median_doy = median(doy),
+         scale_doy = doy - median_doy,
+         mean_doy = mean(doy),
+         sd_doy = sd(doy),
+         scale_doy2 = (doy - mean_doy)/sd_doy,
+         scaled_median = (median_doy - mean_doy) / sd_doy)
+
+### transform to sf and extract utm coordinates
+lngs.sf <- st_as_sf(lngs.df, coords = c("eq_longitude", "eq_latitude"), crs = 4326) %>%
+  st_transform(crs = 32603)
+
+catch.sf <- st_as_sf(pcod_catch_a0, coords = c("eq_longitude", "eq_latitude"), crs = 4326) %>%
+  st_transform(crs = 32603)
+
+coords_utm_lngs <- st_coordinates(lngs.sf)
+coords_utm_catch <- st_coordinates(catch.sf)
+
+lngs.df <- lngs.df %>%
+  mutate(
+    sample_year = as.integer(sample_year),
+    X_km = coords_utm_lngs[, "X"] / 1000,
+    Y_km = coords_utm_lngs[, "Y"] / 1000
+  )
+
+pcod_catch_a0 <- pcod_catch_a0 %>%
+  mutate( # make sure its in m
+    sample_year = as.integer(sample_year),
+    X_km = coords_utm_catch[, "X"] / 1000,
+    Y_km = coords_utm_catch[, "Y"] / 1000
+  )
+
+
+library(FNN)
+nearest_temp <- function(dat, tob_dat, tos_dat){
+  temp_years <- sort(union(unique(tob_dat$year), unique(tos_dat$year)))
+  years <- sort(intersect(unique(dat$sample_year), temp_years))
+  matched_list <- list()
+  
+  for(yr in years) {
+  tow_yr <- dat[dat$sample_year == yr, ]
+  tob_yr <- tob_dat[tob_dat$year == yr, ]
+  tos_yr <- tos_dat[tos_dat$year == yr, ]
+  
+  # set up the NAs
+  tow_yr$mean_bottom_temp <- NA_real_
+  tow_yr$dist_to_tob_km <- NA_real_
+  tow_yr$mean_surface_temp <- NA_real_
+  tow_yr$dist_to_tos_km <- NA_real_
+  
+  if(nrow(tow_yr) > 0) {
+      if(nrow(tob_yr) > 0) {
+       # nearest neighbor
+        nn <- FNN::get.knnx(data = as.matrix(tob_yr[, c("X_km", "Y_km")]),
+                            query = as.matrix(tow_yr[, c("X_km", "Y_km")]),
+                            k = 1)
+        
+        tow_yr$mean_bottom_temp <- tob_yr$mean_bottom_temp[nn$nn.index]
+        tow_yr$dist_to_tob_km <- nn$nn.dist[, 1] # check dist
+      }
+        # repeat for surface 
+      if(nrow(tow_yr) > 0 && nrow(tos_yr) > 0 ) {
+        # nearest neighbor for surface temp
+        nn2 <- FNN::get.knnx(data = as.matrix(tos_yr[, c("X_km", "Y_km")]),
+                             query = as.matrix(tow_yr[, c("X_km", "Y_km")]),
+                             k = 1)
+        
+        tow_yr$mean_surface_temp <- tos_yr$mean_surf_temp[nn$nn.index]
+        tow_yr$dist_to_tos_km <- nn2$nn.dist[, 1] # check surf dist
+        
+      }
+    # save data
+    matched_list[[as.character(yr)]] <- tow_yr
+    }
+  } # close loop
+return(matched_list)} # end function
+
+# run function
+sum_lngs_matched_list <- nearest_temp(dat = lngs.df, 
+                             tob_dat = tob_summer, 
+                             tos_dat = tos_summer)
+spr_lngs_matched_list <- nearest_temp(dat = lngs.df, 
+                             tob_dat = tob_spring, 
+                             tos_dat = tos_spring)
+sprsum_lngs_matched_list <- nearest_temp(dat = lngs.df, 
+                             tob_dat = tob_springsummer, 
+                             tos_dat = tos_springsummer)
+
+### length binding
+lngs_sum_matched <- bind_rows(sum_lngs_matched_list) %>% mutate(row_id = 1:nrow(.))
+lngs_spr_matched <- bind_rows(spr_lngs_matched_list) %>% mutate(row_id = 1:nrow(.))
+lngs_sprsum_matched <- bind_rows(sprsum_lngs_matched_list) %>% mutate(row_id = 1:nrow(.))
+
+### check dist to measurement, all good
+range(lngs_sum_matched$dist_to_tob_km)
+range(lngs_sum_matched$dist_to_tos_km)
+range(lngs_spr_matched$dist_to_tob_km)
+range(lngs_spr_matched$dist_to_tos_km)
+range(lngs_sprsum_matched$dist_to_tob_km)
+range(lngs_sprsum_matched$dist_to_tos_km)
+
+### combine
+lng_env_matched <- lngs_spr_matched %>% dplyr::select(row_id, sample_year, mean_surface_temp, mean_bottom_temp) %>%
+  dplyr::rename(mean_spr_surf_temp = mean_surface_temp,
+                mean_spr_bt_temp = mean_bottom_temp) %>%
+  left_join(lngs_sprsum_matched, by = c("row_id", "sample_year")) %>%
+  dplyr::rename(mean_sprsum_surf_temp = mean_surface_temp,
+                mean_sprsum_bt_temp = mean_bottom_temp) %>%
+  dplyr::select(row_id, sample_year, mean_spr_surf_temp, mean_spr_bt_temp, 
+                mean_sprsum_surf_temp, mean_sprsum_bt_temp) %>%
+  left_join(lngs_sum_matched, by = c("row_id", "sample_year")) %>%
+  dplyr::rename(mean_sum_surf_temp = mean_surface_temp,
+                mean_sum_bt_temp = mean_bottom_temp) %>%
+  dplyr::select(-c(dist_to_tob_km, dist_to_tos_km))
+
+### run catch function
+sum_matched_list <- nearest_temp(dat = pcod_catch_a0, 
+                             tob_dat = tob_summer, 
+                             tos_dat = tos_summer)
+spr_matched_list <- nearest_temp(dat = pcod_catch_a0, 
+                             tob_dat = tob_spring, 
+                             tos_dat = tos_spring)
+sprsum_matched_list <- nearest_temp(dat = pcod_catch_a0, 
+                             tob_dat = tob_springsummer, 
+                             tos_dat = tos_springsummer)
+### catch binding
+catch_sum_matched <- bind_rows(sum_matched_list) %>% mutate(row_id = 1:nrow(.))
+catch_spr_matched <- bind_rows(spr_matched_list) %>% mutate(row_id = 1:nrow(.))
+catch_sprsum_matched <- bind_rows(sprsum_matched_list) %>% mutate(row_id = 1:nrow(.))
+
+### check dist to measuremnet, good. 
+range(catch_sum_matched$dist_to_tob_km)
+range(catch_sum_matched$dist_to_tos_km)
+range(catch_spr_matched$dist_to_tob_km)
+range(catch_spr_matched$dist_to_tos_km)
+range(catch_sprsum_matched$dist_to_tob_km)
+range(catch_sprsum_matched$dist_to_tos_km)
+
+### combine
+catch_env_matched <- catch_spr_matched %>% dplyr::select(row_id, sample_year, mean_surface_temp, mean_bottom_temp) %>%
+  dplyr::rename(mean_spr_surf_temp = mean_surface_temp,
+                mean_spr_bt_temp = mean_bottom_temp) %>%
+  left_join(catch_sprsum_matched, by = c("row_id", "sample_year")) %>%
+  dplyr::rename(mean_sprsum_surf_temp = mean_surface_temp,
+                mean_sprsum_bt_temp = mean_bottom_temp) %>%
+  dplyr::select(row_id, sample_year, mean_spr_surf_temp, mean_spr_bt_temp, 
+                mean_sprsum_surf_temp, mean_sprsum_bt_temp) %>%
+  left_join(catch_sum_matched, by = c("row_id", "sample_year")) %>%
+  dplyr::rename(mean_sum_surf_temp = mean_surface_temp,
+                mean_sum_bt_temp = mean_bottom_temp) %>%
+  dplyr::select(-c(dist_to_tob_km, dist_to_tos_km))
+
+# okay this doesn't match in terms of the length because we don't have any MOMs6 data from 2026 yet. 
+# so all 2026 data are missing
+nrow(lngs_sum_matched); nrow(lngs.df)
+nrow(lngs_spr_matched); nrow(lngs.df)
+nrow(lngs_sprsum_matched); nrow(lngs.df)
+test <- anti_join(lngs.df, lngs_sum_matched)
+unique(test$sample_year)
+
+## save values
+#write.csv(catch_env_matched, "data/pcod_corrected_lngs_MOM6.csv", row.names = F)
+
+
+### check the catch data
+nrow(catch_sum_matched); nrow(pcod_catch_a0)
+nrow(catch_spr_matched); nrow(pcod_catch_a0)
+nrow(catch_sprsum_matched); nrow(pcod_catch_a0)
+test <- anti_join(pcod_catch_a0, catch_sum_matched)
+nrow(catch_sum_matched) + nrow(test); nrow(pcod_catch_a0) # theyre the same good. 
+unique(test$sample_year) # only 2026 missing which makes sense
+
+## save values
+# write.csv(catch_env_matched, "data/pcod_catch_MOM6.csv", row.names = F)
+
+```

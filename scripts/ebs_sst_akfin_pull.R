@@ -78,7 +78,7 @@ region_monthly <- region_daily2 %>%
 
 
 # combine and save - this will overright old datasets
-bind_rows(subregion_daily, region_daily) %>%
+bind_rows(subregion_daily, region_daily2) %>%
   arrange(date, region) %>%
   write.csv("data/ebs_daily_sst.csv", row.names = FALSE)
 
