@@ -30,7 +30,7 @@ library(lubridate)
 this.year <- year(Sys.Date())
 
 pcod_catch <- join_event_catch(start_year = 2003, end_year = this.year, survey_region = c("NBS", "SEBS"), tsn = 164711,
-                trawl_method = "S", gear = "CAN", catch0 = TRUE) 
+                trawl_method = "S", gear = "CAN", catch0 = TRUE, legacy_names = TRUE) 
 # note akfin upload date, if in the upload date says some time in Jan 2026 then the pcod data hasn't been updated to include the correct pcod cut off point for 140 mm
 
 # pcod_catch_nets <- join_event_catch(start_year = 2003, end_year = this.year, survey_region = c("NBS", "SEBS"), tsn = 164711,
@@ -822,7 +822,7 @@ pcod_temp <- pcod_temp %>%
 
 # test the distributional form
 env_tweedie_cv <- sdmTMB_cv(
-  total_catch_number ~ 1 + as.factor(sample_year) + scale_doy2 + scale_surf_temp,
+  total_catch_number ~ 1 + as.factor(sample_year) + scale_doy2 + scale_gap_surf_temp,
   offset = "log_effort",
   data = pcod_temp,
   mesh = env_mesh,
@@ -835,7 +835,7 @@ env_tweedie_cv <- sdmTMB_cv(
   )
 
 env_gamma_cv <- sdmTMB_cv(
-  total_catch_number ~ 1 + as.factor(sample_year) + scale_doy2 + scale_surf_temp,
+  total_catch_number ~ 1 + as.factor(sample_year) + scale_doy2 + scale_gap_surf_temp,
   offset = "log_effort",
   data = pcod_temp,
   mesh = env_mesh,
@@ -853,7 +853,7 @@ env_gamma_cv[[2]] # will print all model summaries
 
 
 env_dlog_cv <- sdmTMB_cv(
-  total_catch_number ~ 1 + as.factor(sample_year) + scale_doy2 + scale_surf_temp,
+  total_catch_number ~ 1 + as.factor(sample_year) + scale_doy2 + scale_gap_surf_temp,
   offset = "log_effort",
   data = pcod_temp,
   mesh = env_mesh,
@@ -911,7 +911,7 @@ Based on limited full conversions of the cv it looks like in general delta_logno
 
 fit some environmental models
 ```{r}
-# test the distributional form
+####### DISTRIBUTIONAL FORM TESTING - MOM6 SUM SURF DATA ####### 
 fit_env_tweedie <- sdmTMB(
   total_catch_number ~ 1 + as.factor(sample_year) + scale_doy2 + scale_sum_surf_temp,
   offset = log(pcod_temp$effort), 
@@ -1210,7 +1210,7 @@ List of model names:
 sanity(fit_env_dlog)
 sanity(fit_env_base)
 sanity(fit_bt_dlog)
-
+sanity(fit_gap_surf_dlog)
 
 fit_env_dlog
 fit_env_base
@@ -1220,6 +1220,12 @@ print(tidy(fit_env_dlog, "fixed", model = 1, conf.int =TRUE), n = 24) # scaled t
 print(tidy(fit_env_dlog, "fixed", model = 2, conf.int =TRUE), n = 24) # no effect of temp (overlap w/ zero) on positve abund
 # model 2 temp estimate -0.0133 - 1.02
 # model 1 temp estimate -0.450 - 0.631
+
+# looking at annual index of temperature (gap)
+print(tidy(fit_gap_surf_dlog, "fixed", model = 1, conf.int =TRUE), n = 24) # scaled temp param est overlaps with zero no effec on p/a
+print(tidy(fit_gap_surf_dlog, "fixed", model = 2, conf.int =TRUE), n = 24) # no effect of temp (overlap w/ zero) on positve abund
+# model 2 temp estimate -0.660 - 0.0336
+# model 1 temp estimate -0.902 - 0.0961
 
 # looking at bottom temperature parameter est
 print(tidy(fit_bt_dlog, "fixed", model = 1, conf.int =TRUE), n = 24) # scaled temp param est overlaps with zero no effec on p/a
@@ -1241,6 +1247,10 @@ print(tidy(fit_sprsum_bt_dlog, "fixed", model = 2, conf.int =TRUE), n = 24) # ov
 # does temperature improve the model fit?
 AIC(fit_env_dlog, fit_env_base) # basically the same model equally good
 
+# with annual index gap
+AIC(fit_gap_surf_dlog, fit_env_base) # compared to the base model the gap surface temperature reduces AIC
+AIC(fit_gap_surf_dlog, fit_env_dlog) # also compared to other temperature, but theres way fewer df cause its an annual index not sptm
+
 # does bottom temperature improve the model fit?
 AIC(fit_bt_dlog, fit_env_base) # nearly the same model barely better
 
@@ -1249,6 +1259,7 @@ AIC(fit_bt_dlog, fit_env_base) # nearly the same model barely better
 # this is just the first component of the model, presence absence
 tidy(fit_env_base, "ran_pars", model = 1)
 # surface temp
+tidy(fit_gap_surf_dlog, "ran_pars", model = 1) # more variability in the sigma 0 compared to base model, less overlap with sigmaE
 tidy(fit_env_dlog, "ran_pars", model = 1)
 tidy(fit_spr_surf_dlog, "ran_pars", model = 1)
 tidy(fit_sprsum_surf_dlog, "ran_pars", model = 1)
@@ -1261,12 +1272,14 @@ tidy(fit_sprsum_bt_dlog, "ran_pars", model = 1)
 # there's no change with surface temperature to sigma 0 or sigmaE estimates
 # in the model 1 form of the delta lognormal (presence absence)
 # i.e. temperature doesn't improve model 1 p/a est
+# some indication that theres increased variability in the sigma0 with the gap data and less overlap with the base sigmaE 
 
 # for bottom temp: 
 # the bt/spr bt sigmaE and sigmaO estimate are reduced (but within CI) of the sprsum and base model
 
 # for the positive occurence part of the model
 tidy(fit_env_base, "ran_pars", model = 2)
+tidy(fit_gap_surf_dlog, "ran_pars", model = 2) # sigmaO similar, sigmaE theres overlap but less
 tidy(fit_env_dlog, "ran_pars", model = 2)
 tidy(fit_spr_surf_dlog, "ran_pars", model = 2)
 tidy(fit_sprsum_surf_dlog, "ran_pars", model = 2)
@@ -1280,40 +1293,64 @@ tidy(fit_sprsum_bt_dlog, "ran_pars", model = 2)
 # model 2 the positive occurence is nearly identical between base & w/ surface temper across diff time integrations
 # i.e. no real temp effect (surf or bt) on spatial variability of the positive occurrence model
 # SIGMA_E again nearly identical across base, temp, and bt models for positive occurence model. 
+
+# some increased variability for sigmaE for gap model, but still overlaps with base model. 
 ```
 
 
 
 ```{r}
 # Compare overall delta-model AIC across all three models
-# (Ensure all three were fit on the exact same non-NA rows)
-AIC(fit_env_base, fit_env_dlog, fit_bt_dlog)
+AIC(fit_env_base, fit_env_dlog, fit_bt_dlog) 
+# indistinguishable between the base and surface temp:
+AIC(fit_env_base) - AIC(fit_env_dlog) # delta AIC <2
+# slight improvement in model fit when sptm bottom temperature is included compared to surface temperature
+AIC(fit_env_dlog) - AIC(fit_bt_dlog) # delta AIC = 2.365
+# indistinguishable (barely) in model fit between the no temp model (base) & sptm bottom temp
+AIC(fit_env_base) - AIC(fit_bt_dlog) # delta AIC = 1.93
+# better fit with gap data
+AIC(fit_env_base) - AIC(fit_gap_surf_dlog) # delta AIC of 37.66
 
+# comparing the sptm models 
+# So now that we've determined that *maybe* the sptm bottom temp is slighly better fit than surface temp,
+# however gap data is better than both
 # Compare fixed effects in presence/absence (model = 1)
 print(tidy(fit_env_base, effects = "fixed", model = 1, conf.int = TRUE), n = 24)
 print(tidy(fit_env_dlog, effects = "fixed", model = 1, conf.int = TRUE), n = 24)
 print(tidy(fit_bt_dlog,  effects = "fixed", model = 1, conf.int = TRUE), n = 24)
+tidy(fit_gap_surf_dlog, effects = "fixed", model = 1, conf.int = TRUE) # no year effects
 
 # Compare fixed effects in positive component (model = 2)
 print(tidy(fit_env_base, effects = "fixed", model = 2, conf.int = TRUE), n = 24)
 print(tidy(fit_env_dlog, effects = "fixed", model = 2, conf.int = TRUE), n = 24)
 print(tidy(fit_bt_dlog,  effects = "fixed", model = 2, conf.int = TRUE), n = 24)
+tidy(fit_gap_surf_dlog, effects = "fixed", model = 2, conf.int = TRUE)
 ```
 
+### Partial effects
+Look at the partial effects of temperature - however I think these plots would look the same if we swapped in the base model
+and used year instead. 
 ```{r}
 library(ggeffects)
-bt_mean <- mean(pcod_temp$mean_bottom_temp, na.rm = T)
-st_mean <- mean(pcod_temp$mean_surface_temp, na.rm = T)
-st_sd <- sd(pcod_temp$mean_surface_temp, na.rm = T)
-bt_sd <- sd(pcod_temp$mean_bottom_temp, na.rm = T)
+bt_mean <- mean(pcod_temp$mean_sum_bt_temp, na.rm = T)
+st_mean <- mean(pcod_temp$mean_sum_surf_temp, na.rm = T)
+st_sd <- sd(pcod_temp$mean_sum_surf_temp, na.rm = T)
+bt_sd <- sd(pcod_temp$mean_sum_bt_temp, na.rm = T)
+st_gap_mean <- mean(pcod_temp$mean_surface_temperature, na.rm = T)
+st_gap_sd <- sd(pcod_temp$mean_surface_temperature, na.rm = T)
 
-bt_seq <- seq(from = min(pcod_temp$mean_bottom_temp, na.rm = T),
-              to = max(pcod_temp$mean_bottom_temp, na.rm = T),
+bt_seq <- seq(from = min(pcod_temp$mean_sum_bt_temp, na.rm = T),
+              to = max(pcod_temp$mean_sum_bt_temp, na.rm = T),
               length.out = 100)
 
-st_seq <- seq(from = min(pcod_temp$mean_surface_temp, na.rm = T),
-              to = max(pcod_temp$mean_surface_temp, na.rm = T),
+st_seq <- seq(from = min(pcod_temp$mean_sum_surf_temp, na.rm = T),
+              to = max(pcod_temp$mean_sum_surf_temp, na.rm = T),
               length.out = 100)
+
+gap_seq <- seq(from = min(pcod_temp$mean_surface_temperature, na.rm = T),
+              to = max(pcod_temp$mean_surface_temperature, na.rm = T),
+              length.out = 100)
+
 
 # create new dataframe
 newdat <- data.frame(
@@ -1321,8 +1358,8 @@ newdat <- data.frame(
   scale_doy2         = scaled_median,    # Median DOY
   mean_bottom_temp   = bt_seq,
   mean_surface_temp  = st_seq,
-  scale_surf_temp = (st_seq - st_mean) / st_sd,
-  scale_bottom_temp  = (bt_seq - bt_mean) / bt_sd,
+  scale_sum_surf_temp = (st_seq - st_mean) / st_sd, # have to do the scaling here because otherwise it
+  scale_sum_bt_temp  = (bt_seq - bt_mean) / bt_sd, # will be done on the limited df in the sdm model
   X                  = mean(pcod_temp$X), # predicting using this evaluates the effect of temperature 
   Y                  = mean(pcod_temp$Y) # on abundance (& p/a) given an average spatial location
 )
@@ -1330,7 +1367,7 @@ newdat <- data.frame(
 # predict each model component separately
 bt_1 <- predict(fit_bt_dlog, newdata = newdat, model = 1, se_fit = TRUE, re_form = NA) %>%
   mutate(
-    component = "1. Encounter Probability",
+    component = "Encounter Probability",
     predicted = plogis(est),
     conf.low  = plogis(est - 1.96 * est_se),
     conf.high = plogis(est + 1.96 * est_se)
@@ -1338,7 +1375,7 @@ bt_1 <- predict(fit_bt_dlog, newdata = newdat, model = 1, se_fit = TRUE, re_form
 
 bt_2 <- predict(fit_bt_dlog, newdata = newdat, model = 2, se_fit = TRUE, re_form = NA) %>%
   mutate(
-    component = "2. Positive Catch",
+    component = "Positive Catch",
     predicted = exp(est),
     conf.low  = exp(est - 1.96 * est_se),
     conf.high = exp(est + 1.96 * est_se)
@@ -1349,7 +1386,7 @@ bt_sim <- predict(fit_bt_dlog, newdata = newdat, type = "response", re_form = NA
 
 bt_3 <- newdat %>%
   mutate(
-    component = "3. Combined Expected Catch",
+    component = "Combined Expected Catch",
     predicted = apply(bt_sim, 1, median),
     conf.low  = apply(bt_sim, 1, quantile, probs = 0.025),
     conf.high = apply(bt_sim, 1, quantile, probs = 0.975)
@@ -1357,24 +1394,25 @@ bt_3 <- newdat %>%
 
 pred_bt_all <- bind_rows(bt_1, bt_2, bt_3)
 
-ggplot(pred_bt_all, aes(x = mean_surface_temp, y = predicted)) +
+ggplot(pred_bt_all, aes(x = mean_bottom_temp, y = predicted)) +
   geom_ribbon(aes(ymin = conf.low, ymax = conf.high), fill = "#2b8cbe", alpha = 0.25) +
   geom_line(color = "#08589e", linewidth = 1.2) +
+  labs(subtitle = "Model with summer averaged bottom temperature (MOM6)") +
   facet_wrap(~ component, scales = "free_y") +
   theme_bw()
 
 # look at the marginal effects of surface temp
-st_1 <- predict(fit_env_dlog, newdata = newdat, se_fit = TRUE, re_form = NA) %>%
+st_1 <- predict(fit_env_dlog, newdata = newdat, se_fit = TRUE, re_form = NA, model = 1) %>%
   mutate(
-    component = "1. Encounter Probability",
+    component = "Encounter Probability",
     predicted = plogis(est1),
     conf.low  = plogis(est1 - 1.96 * est_se),
     conf.high = plogis(est1 + 1.96 * est_se)
   )
 
-st_2 <- predict(fit_env_dlog, newdata = newdat, se_fit = TRUE, re_form = NA) %>%
+st_2 <- predict(fit_env_dlog, newdata = newdat, se_fit = TRUE, re_form = NA, model = 2) %>%
   mutate(
-    component = "2. Positive Catch",
+    component = "Positive Catch",
     predicted = exp(est2),
     conf.low  = exp(est2 - 1.96 * est_se),
     conf.high = exp(est2 + 1.96 * est_se)
@@ -1385,7 +1423,7 @@ st_sim <- predict(fit_env_dlog, newdata = newdat, type = "response", re_form = N
 
 st_3 <- newdat %>%
   mutate(
-    component = "3. Combined Expected Catch",
+    component = "Combined Expected Catch",
     predicted = apply(st_sim, 1, median),
     conf.low  = apply(st_sim, 1, quantile, probs = 0.025),
     conf.high = apply(st_sim, 1, quantile, probs = 0.975)
@@ -1396,8 +1434,228 @@ pred_st_all <- bind_rows(st_1, st_2, st_3)
 ggplot(pred_st_all, aes(x = mean_surface_temp, y = predicted)) +
   geom_ribbon(aes(ymin = conf.low, ymax = conf.high), fill = "#2b8cbe", alpha = 0.25) +
   geom_line(color = "#08589e", linewidth = 1.2) +
+  labs(subtitle = "Model with average summer surface temperature (MOM6)") +
   facet_wrap(~ component, scales = "free_y") +
   theme_bw()
+
+### look at the marginal effects of a temperature only model (no years), annual index of temp
+# look at the marginal effects of surface temp
+gap_newdat <- data.frame(
+  sample_year             = 2021,
+  scale_doy2              = scaled_median,    # Median DOY
+  mean_gap_surface_temp   = gap_seq,
+  scale_gap_surf_temp     = (gap_seq - st_gap_mean) / st_gap_sd, # have to do the scaling here because otherwise it
+  X                       = mean(pcod_temp$X), # predicting using this evaluates the effect of temperature 
+  Y                       = mean(pcod_temp$Y) # on abundance (& p/a) given an average spatial location
+)
+
+gap_1 <- predict(fit_gap_surf_dlog, newdata = gap_newdat, se_fit = TRUE, re_form = NA, model = 1) %>%
+  mutate(
+    component = "Encounter Probability",
+    predicted = plogis(est1),
+    conf.low  = plogis(est1 - 1.96 * est_se),
+    conf.high = plogis(est1 + 1.96 * est_se)
+  )
+
+gap_2 <- predict(fit_gap_surf_dlog, newdata = gap_newdat, se_fit = TRUE, re_form = NA, model = 2) %>%
+  mutate(
+    component = "Positive Catch",
+    predicted = exp(est2),
+    conf.low  = exp(est2 - 1.96 * est_se),
+    conf.high = exp(est2 + 1.96 * est_se)
+  )
+
+# Simulate joint uncertainty for combined response (p * mu)
+gap_sim <- predict(fit_gap_surf_dlog, newdata = gap_newdat, type = "response", re_form = NA, nsim = 500)
+
+gap_3 <- newdat %>%
+  mutate(
+    component = "Combined Expected Catch",
+    predicted = apply(st_sim, 1, median),
+    conf.low  = apply(st_sim, 1, quantile, probs = 0.025),
+    conf.high = apply(st_sim, 1, quantile, probs = 0.975)
+  )
+
+pred_gap_all <- bind_rows(gap_1, gap_2, gap_3)
+
+ggplot(pred_gap_all, aes(x = mean_gap_surface_temp, y = predicted)) +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), fill = "#2b8cbe", alpha = 0.25) +
+  geom_line(color = "#08589e", linewidth = 1.2) +
+  labs(subtitle = "Model with annual average surface temp (from gap)") +
+  facet_wrap(~ component, scales = "free_y") +
+  theme_bw()
+
+# what about the model without temperature
+# look at changes across years
+base_newdat <- data.frame(
+  sample_year        = sort(unique(pcod_temp$sample_year)), # Reference year present in your model
+  scale_doy2         = scaled_median,    # Median DOY
+  X                  = mean(pcod_temp$X), # predicting using this evaluates the effect of temperature 
+  Y                  = mean(pcod_temp$Y), # on abundance (& p/a) given an average spatial location
+  log_effort         = 0 # this is set as 0 automatically in the predict function since it detects that it was included
+  # in the original sdmTMB model but we're including it here explictly as well. Predicted catch is per 1 unit effort
+)
+
+
+base_1 <- predict(fit_env_base, newdata = base_newdat, se_fit = TRUE, re_form = NA, model = 1) %>%
+  mutate(
+    component = "Encounter Probability",
+    predicted = plogis(est1),
+    conf.low  = plogis(est1 - 1.96 * est_se),
+    conf.high = plogis(est1 + 1.96 * est_se)
+  )
+
+base_2 <- predict(fit_env_base, newdata = base_newdat, se_fit = TRUE, re_form = NA, model = 2) %>%
+  mutate(
+    component = "Positive Catch",
+    predicted = exp(est2),
+    conf.low  = exp(est2 - 1.96 * est_se),
+    conf.high = exp(est2 + 1.96 * est_se)
+  )
+
+# Simulate joint uncertainty for combined response (p * mu)
+base_sim <- predict(fit_env_base, newdata = base_newdat, type = "response", re_form = NA, nsim = 500)
+
+base_3 <- base_newdat %>%
+  mutate(
+    component = "Combined Expected Catch",
+    predicted = apply(base_sim, 1, median),
+    conf.low  = apply(base_sim, 1, quantile, probs = 0.025),
+    conf.high = apply(base_sim, 1, quantile, probs = 0.975)
+  )
+
+pred_base_all <- bind_rows(base_1, base_2, base_3) %>%
+  complete(sample_year = 2003:2025,
+           component)
+
+# note about this visualization - this is predicting at an average location (see newdat_base df)
+# and because of re_form = NA so it sets the spatial and spatiotemporal random fields to 0
+# this is the fixed effect annual year trend (average lcoation & median DOY)
+ggplot(pred_base_all, aes(x = sample_year, y = predicted)) +
+  #geom_point(color = "#08589e", size = 2) +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), fill = "#2b8cbe", alpha = 0.25) +
+  geom_line(color = "#08589e", linewidth = 1.2) +
+  labs(subtitle = "Base model, no temp effects") +
+  facet_wrap(~ component, scales = "free_y") +
+  theme_bw()
+```
+
+Look at any changes in the sigma E or sigma O parameters compared to the base model
+```{r}
+# does the spatial or spatiotemporal parameter get smaller 
+# when we include the temperature? 
+# this is just the first component of the model, presence absence
+base_ran1 <- tidy(fit_env_base, "ran_pars", model = 1) %>%
+  as.data.frame() %>%
+  mutate(model = "base_model",
+         component = "Encounter Probability")
+
+# annual surface temp index
+surf_gap_ran1 <- tidy(fit_gap_surf_dlog, "ran_pars", model = 1) %>%
+  as.data.frame() %>%
+  mutate(model = "summer_surf_gap_temp",
+         component = "Encounter Probability")
+# surface temp
+surf_sum_ran1 <- tidy(fit_env_dlog, "ran_pars", model = 1) %>%
+  as.data.frame() %>%
+  mutate(model = "summer_surf_temp",
+         component = "Encounter Probability")
+surf_spr_ran1 <- tidy(fit_spr_surf_dlog, "ran_pars", model = 1) %>%
+  as.data.frame() %>%
+  mutate(model = "spring_surf_temp",
+         component = "Encounter Probability")
+surf_sprsum_ran1 <- tidy(fit_sprsum_surf_dlog, "ran_pars", model = 1) %>%
+  as.data.frame() %>%
+  mutate(model = "spring&summer_surf_temp",
+         component = "Encounter Probability")
+# bottom temp
+bt_sum_ran1 <- tidy(fit_bt_dlog, "ran_pars", model = 1) %>%
+  as.data.frame() %>%
+  mutate(model = "summer_bt_temp",
+         component = "Encounter Probability")
+bt_spr_ran1 <- tidy(fit_spr_bt_dlog, "ran_pars", model = 1) %>%
+  as.data.frame() %>%
+  mutate(model = "spring_bt_temp",
+         component = "Encounter Probability")
+bt_sprsum_ran1 <- tidy(fit_sprsum_bt_dlog, "ran_pars", model = 1) %>%
+  as.data.frame() %>%
+  mutate(model = "spring&summer_bt_temp",
+         component = "Encounter Probability")
+
+rand_model1 <- bind_rows(surf_sum_ran1, surf_spr_ran1, surf_sprsum_ran1,
+          bt_sum_ran1, bt_spr_ran1, bt_sprsum_ran1,
+          surf_gap_ran1,
+          base_ran1)
+
+# there's no change with surface temperature to sigma 0 or sigmaE estimates
+# in the model 1 form of the delta lognormal (presence absence)
+# i.e. temperature doesn't improve model 1 p/a est
+
+# for bottom temp: 
+# the bt/spr bt sigmaE and sigmaO estimate are reduced (but within CI) of the sprsum and base model
+
+# for the positive occurence part of the model
+base_ran2 <- tidy(fit_env_base, "ran_pars", model = 2) %>%
+  as.data.frame() %>%
+  mutate(model = "base_model")
+
+# annual surface temp index
+surf_gap_ran2 <- tidy(fit_gap_surf_dlog, "ran_pars", model = 2) %>%
+  as.data.frame() %>%
+  mutate(model = "summer_surf_gap_temp")
+
+surf_sum_ran2 <- tidy(fit_env_dlog, "ran_pars", model = 2) %>%
+  as.data.frame() %>%
+  mutate(model = "summer_surf_temp")
+surf_spr_ran2 <- tidy(fit_spr_surf_dlog, "ran_pars", model = 2) %>%
+  as.data.frame() %>%
+  mutate(model = "spring_surf_temp")
+surf_sprsum_ran2 <- tidy(fit_sprsum_surf_dlog, "ran_pars", model = 2) %>%
+  as.data.frame() %>%
+  mutate(model = "spring&summer_surf_temp")
+
+# bottom temperature
+bt_sum_ran2 <- tidy(fit_bt_dlog, "ran_pars", model = 2) %>%
+  as.data.frame() %>%
+  mutate(model = "summer_bt_temp")
+bt_spr_ran2 <- tidy(fit_spr_bt_dlog, "ran_pars", model = 2) %>%
+  as.data.frame() %>%
+  mutate(model = "spring_bt_temp")
+bt_sprsum_ran2 <- tidy(fit_sprsum_bt_dlog, "ran_pars", model = 2) %>%
+  as.data.frame() %>%
+  mutate(model = "spring&summer_bt_temp")
+
+rand_model2 <- bind_rows(base_ran2,
+          surf_sum_ran2, surf_spr_ran2, surf_sprsum_ran2, 
+          bt_sum_ran2, bt_spr_ran2, bt_sprsum_ran2,
+          surf_gap_ran2) %>%
+  mutate(component = "Positive Catch")
+
+ran_params <- bind_rows(rand_model1,
+                        rand_model2)
+
+model1 <- ran_params %>%
+  filter(component == "Encounter Probability",
+         !(term %in% c("range_max", "range_min"))) %>%
+  ggplot() +
+  geom_pointrange(aes(x = model, y = estimate, ymin = conf.low, ymax = conf.high)) +
+  labs(subtitle = "Encounter Probability") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  facet_wrap(~term)
+
+model2 <- ran_params %>%
+  filter(component == "Positive Catch",
+         !(term %in% c("range_max", "range_min", "phi"))) %>%
+  ggplot() +
+  geom_pointrange(aes(x = model, y = estimate, ymin = conf.low, ymax = conf.high)) +
+  labs(subtitle = "Positive Catch") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  facet_wrap(~term)
+
+# so each parameter is still within the CI of the paramets of the other temperature models
+# there's a slight increase in sigma E for both positive catch and encounter probability
+# 
+model1 + model2
 ```
 
 
