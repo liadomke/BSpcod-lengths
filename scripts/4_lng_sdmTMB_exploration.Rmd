@@ -657,15 +657,32 @@ cpi <- cold_pool_index %>%
 
 ## I pulled the MOMS6 data using code from mallarie - first nc_load_and_format_tob.qmd script
 ## and then reformatting the data and aligning it with the stations where lengths were taken
-lngs_env <- read.csv("data/pcod_corrected_lngs_wMOM6.csv") %>%
-  dplyr::select(c(sample_year, haul_date, eq_latitude, eq_longitude, region,
-                  corrected_lng, mean_bottom_temp, mean_surface_temp)) %>%
+lngs_env <- read.csv("data/pcod_corrected_lngs_MOM6.csv") %>%
   mutate(sample_year = as.factor(sample_year)) %>%
   filter(corrected_lng < 154) %>%
   # remove the instances in 2007 that are in norton sound because we have no idea if they were pcod or arctic cod
   filter(!(sample_year == 2007 & eq_latitude > 61.6)) %>%
-  dplyr::rename(mean_mom6_surface_temp = mean_surface_temp,
-                mean_mom6_bottom_temp = mean_bottom_temp)
+  add_utm_columns(ll_names = c("eq_longitude", "eq_latitude"),
+                ll_crs = 4326, # transforms to 32603
+                units = "km",
+                utm_names = c("X", "Y")) %>%
+  mutate(doy = yday(haul_date),
+         median_doy = median(doy),
+         scale_doy = doy - median_doy,
+         mean_doy = mean(doy),
+         sd_doy = sd(doy),
+         scale_doy2 = (doy - mean_doy)/sd_doy,
+         scaled_median = (median_doy - mean_doy) / sd_doy)
+  dplyr::select(c(sample_year, mean_spr_surf_temp:mean_sprsum_bt_temp,
+                  region, haul_date, eq_latitude, eq_longitude, 
+                  doy, scale_doy2, scaled_median,
+                  mean_sum_bt_temp, mean_sum_surf_temp, X_km, Y_km)) %>%
+  mutate(scale_sum_surf_temp = as.numeric(scale(mean_sum_surf_temp)),
+         scale_sum_bt_temp = as.numeric(scale(mean_sum_bt_temp)),
+         scale_spr_surf_temp = as.numeric(scale(mean_spr_surf_temp)),
+         scale_spr_bt_temp = as.numeric(scale(mean_spr_bt_temp)),
+         scale_sprsum_surf_temp = as.numeric(scale(mean_sprsum_surf_temp)),
+         scale_sprsum_bt_temp = as.numeric(scale(mean_sprsum_bt_temp)))
 ```
 
 
